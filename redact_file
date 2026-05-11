@@ -1,0 +1,75 @@
+install.packages("tesseract")
+install.packages("magick")
+install.packages("pdftools")
+install.packages("stringr")
+
+
+library(magick)
+library(tesseract)
+library(pdftools)
+library(stringr)
+
+# 1. Paths
+input_pdf  <- "C:/Users/User/OneDrive/Desktop/R/redacting_room/original_files/TPM_SAMPLE_REPORT_1.pdf"
+output_dir <- "C:/Users/User/OneDrive/Desktop/R/redacting_room/redacted_files"
+output_pdf <- file.path(output_dir, "TPM_SAMPLE_REPORT_HQ1.pdf")
+
+if (!dir.exists(output_dir)) dir.create(output_dir, recursive = TRUE)
+
+# 2. Redaction List (Same as your original)
+redact_list <- c("IMPACT", "Initiatives", "MINA", "FCDO", "UNICEF", "WFP", "shaping") 
+escaped_list <- str_replace_all(redact_list, "([[:punct:]])", "\\\\\\1")
+pattern <- paste0("\\b(", paste(escaped_list, collapse = "|"), ")\\b")
+
+# 3. High Quality Conversion
+# Increasing density to 600 makes the text much sharper for the OCR engine
+message("Step 1: Converting PDF to images (High Res)...")
+img_pages <- image_read_pdf(input_pdf, density = 600) 
+eng <- tesseract("eng")
+
+# Container for processed pages
+final_pages <- image_blank(0, 0)
+
+# 4. Processing Loop
+for (i in seq_along(img_pages)) {
+  message(paste("Processing page", i, "of", length(img_pages)))
+  
+  # OCR works better at higher density
+  analysis <- tesseract::ocr_data(img_pages[i], engine = eng)
+  matches <- which(grepl(pattern, analysis$word, ignore.case = TRUE))
+  
+  if (length(matches) > 0) {
+    # Draw on the high-res image
+    tmp_img <- image_draw(img_pages[i])
+    
+    for (idx in matches) {
+      coords <- as.numeric(unlist(strsplit(analysis$bbox[idx], ",")))
+      # Draw black box
+      rect(xleft = coords[1] - 2, 
+           ybottom = coords[4] + 2, 
+           xright = coords[3] + 2, 
+           ytop = coords[2] - 2, 
+           col = "black", border = "black")
+    }
+    
+    current_page <- image_capture()
+    dev.off() 
+    final_pages <- c(final_pages, current_page)
+  } else {
+    final_pages <- c(final_pages, img_pages[i])
+  }
+}
+
+# 5. Save with Lossless Settings
+message("Step 2: Saving High Quality PDF...")
+
+# image_write with format="pdf" is good, but image_write_pdf allows for more control
+# We use 'compress = "None"' or 'compress = "Jpeg"' with high quality
+image_write(final_pages, 
+            path = output_pdf, 
+            format = "pdf", 
+            quality = 100,      # Maximum quality
+            depth = 8,          # Ensure standard color depth
+            density = 600)      # Maintain the high-res metadata
+
+message("Success! High-quality redacted file saved to: ", output_pdf)
